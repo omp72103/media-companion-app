@@ -13,7 +13,7 @@ jobs:
   build-release:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
 
     steps:
       - uses: actions/checkout@v4
@@ -121,6 +121,22 @@ jobs:
           path: app/build/outputs/apk/relay/release/app-relay-release.apk
           retention-days: 90
           if-no-files-found: error
+
+      - name: Publish the signed APK to branch apk-drop-latest (manual runs only)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          DROP="$RUNNER_TEMP/drop"
+          mkdir -p "$DROP"
+          cp app/build/outputs/apk/standard/release/app-standard-release.apk "$DROP/media-companion-app.apk"
+          cd "$DROP"
+          git init -q
+          git checkout -q -b apk-drop-latest
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          git add media-companion-app.apk
+          git commit -q -m "Signed APK drop [skip ci]"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" apk-drop-latest
 
       - name: Upload build log (always, for debugging)
         if: always()
