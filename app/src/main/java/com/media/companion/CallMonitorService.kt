@@ -89,8 +89,14 @@ class CallMonitorService : Service() {
         super.onCreate()
         cfg = Config(this)
         createChannel()
-        startForeground(1, buildNotification("Monitoring missed calls…"))
+        val note = buildNotification("Monitoring missed calls…")
+        if (android.os.Build.VERSION.SDK_INT >= 34)
+            startForeground(1, note, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        else
+            startForeground(1, note)
         isRunning = true
+        cfg.lastHeartbeat = System.currentTimeMillis()
+        WatchdogWorker.schedule(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -132,9 +138,19 @@ class CallMonitorService : Service() {
             relayHandler.postDelayed(this, 5 * 60_000L)
         }
     }
+    // Every minute: prove the service is alive (lets the watchdog tell apart "phone didn't ring"
+    // from "service was down") and make sure the call log has been read.
+    private val heartTick = object : Runnable {
+        override fun run() {
+            cfg.lastHeartbeat = System.currentTimeMillis()
+            executor.execute { runCatching { CallCatchUp.run(this@CallMonitorService, viaService = true) } }
+            relayHandler.postDelayed(this, 60_000L)
+        }
+    }
     private fun startRelayLoop() {
         if (relayLoopOn) return
         relayLoopOn = true
+        relayHandler.postDelayed(heartTick, 60_000L)
         relayHandler.postDelayed(relayTick, 5_000L)
         relayHandler.postDelayed(guardTick, 60_000L)
     }
@@ -150,68 +166,12 @@ class CallMonitorService : Service() {
     }
 
     private fun processNewCalls() {
-        var since = cfg.lastCallTs
-        // First-ever run: don't replay the entire call history — start from now.
-        if (since == 0L) {
-            cfg.lastCallTs = System.currentTimeMillis()
-            return
-        }
-
-        val proj = arrayOf(
-            CallLog.Calls.NUMBER,
-            CallLog.Calls.TYPE,
-            CallLog.Calls.DURATION,
-            CallLog.Calls.DATE,
-            CallLog.Calls.CACHED_NAME
-        )
-        val cur = contentResolver.query(
-            CallLog.Calls.CONTENT_URI, proj,
-            "${CallLog.Calls.DATE} > ?",
-            arrayOf(since.toString()),
-            "${CallLog.Calls.DATE} ASC"
-        ) ?: return
-
-        var maxTs = since
-        cur.use {
-            while (it.moveToNext()) {
-                val rawNumber = it.getString(0) ?: continue
-                val number = rawNumber.replace(Regex("\\D"), "").takeLast(10)
-                val type = it.getInt(1)
-                val duration = it.getLong(2)
-                val date = it.getLong(3)
-                if (date > maxTs) maxTs = date
-                if (number.length < 10) continue
-
-                // Saved in the phone's contacts? (call log caches the contact name)
-                val savedName = it.getString(4)?.trim().orEmpty()
-
-                var callType = when (type) {
-                    CallLog.Calls.OUTGOING_TYPE -> "outgoing"
-                    CallLog.Calls.MISSED_TYPE -> "missed"
-                    5 /* REJECTED_TYPE */ -> "rejected"
-                    6 /* BLOCKED_TYPE */ -> "blocked"
-                    CallLog.Calls.INCOMING_TYPE -> if (duration == 0L) "missed" else "answered"
-                    // Unknown OEM code: decide by whether the phone rang (below).
-                    else -> "unknown"
-                }
-                // Never reply to a call the phone didn't ring for — that was
-                // an outgoing call, whatever type code the phone wrote.
-                if (callType != "outgoing" && callType != "blocked" &&
-                    cfg.ringTrackingWorks() &&
-                    cfg.ringTrackingSince in 1 until date - 2000 && !cfg.rangNear(date)) {
-                    callType = "outgoing"
-                }
-                if (callType == "unknown") callType = if (duration == 0L) "missed" else "answered"
-                if (callType == "blocked") continue
-                SmsEngine.handle(this, SmsEngine.Call(number, callType, date, duration, savedName.isNotEmpty()))
-            }
-        }
-        cfg.lastCallTs = maxTs
+        CallCatchUp.run(this, viaService = true)
     }
 
     override fun onDestroy() {
         isRunning = false
-        relayHandler.removeCallbacks(relayTick); relayHandler.removeCallbacks(guardTick); relayLoopOn = false
+        relayHandler.removeCallbacks(relayTick); relayHandler.removeCallbacks(guardTick); relayHandler.removeCallbacks(heartTick); relayLoopOn = false
         stopRingTracking()
         if (unlockRegistered) { runCatching { unregisterReceiver(unlockReceiver) }; unlockRegistered = false }
         observer?.let { contentResolver.unregisterContentObserver(it) }

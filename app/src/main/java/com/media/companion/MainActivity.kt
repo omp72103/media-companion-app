@@ -378,6 +378,26 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (::tvDiag.isInitialized) { refreshStatus(); syncAndShow() }
+        if (cfg.isConfigured()) { WatchdogWorker.schedule(this); askBatteryExemption() }
+    }
+
+    /**
+     * Phones stop background apps after a day or two unless the owner allows it. Ask once per
+     * day, with the system's own one-tap dialog, until the app is exempt from battery saving.
+     */
+    private fun askBatteryExemption() {
+        runCatching {
+            val pm = getSystemService(android.os.PowerManager::class.java) ?: return
+            if (pm.isIgnoringBatteryOptimizations(packageName)) return
+            val prefs = getSharedPreferences("battery_prompt", MODE_PRIVATE)
+            val last = prefs.getLong("last", 0L)
+            if (System.currentTimeMillis() - last < 24 * 3600_000L) return
+            prefs.edit().putLong("last", System.currentTimeMillis()).apply()
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    .setData(android.net.Uri.parse("package:$packageName"))
+            )
+        }
     }
 
     /** Live readout of the things that must be on for replies to actually send. */
@@ -427,6 +447,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startMonitor() {
+        WatchdogWorker.schedule(this)
         val intent = Intent(this, CallMonitorService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             ContextCompat.startForegroundService(this, intent)

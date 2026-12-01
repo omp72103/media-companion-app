@@ -218,6 +218,11 @@ class Config(private val ctx: Context) {
     fun lastSentAt(number: String): Long = prefs.getLong("cd_$number", 0L)
     fun markSent(number: String, ts: Long) { prefs.edit().putLong("cd_$number", ts).apply() }
 
+    // ── Service heartbeat: last moment the monitor service was known to be alive ──
+    var lastHeartbeat: Long
+        get() = prefs.getLong("heartbeat", 0L)
+        set(v) { prefs.edit().putLong("heartbeat", v).apply() }
+
     // ── Last processed call-log timestamp (prevents re-processing history) ──
     var lastCallTs: Long
         get() = prefs.getLong("lastCallTs", 0L)
