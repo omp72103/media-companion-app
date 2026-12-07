@@ -139,7 +139,31 @@ class Config(private val ctx: Context) {
     fun putCachedSetting(key: String, value: Any) {
         val s = effectiveSettings()
         s.put(key, value)
-        prefs.edit().putString("settings", s.toString()).apply()
+        // Remember this as a change the user made on the phone that Media may not have yet.
+        // A sync must never overwrite it with Media's older value (that is how a switch
+        // turned OFF on the phone could still send SMS).
+        val p = pendingRules()
+        p.put(key, value)
+        prefs.edit().putString("settings", s.toString()).putString("pendingRules", p.toString()).apply()
+    }
+
+    private fun pendingRules(): JSONObject =
+        runCatching { JSONObject(prefs.getString("pendingRules", "{}") ?: "{}") }.getOrDefault(JSONObject())
+
+    /** Called after Media accepted [values]: they are no longer pending (unless changed again meanwhile). */
+    fun clearPending(values: Map<String, Any>) {
+        val p = pendingRules()
+        values.forEach { (k, v) -> if (p.has(k) && p.get(k) == v) p.remove(k) }
+        prefs.edit().putString("pendingRules", p.toString()).apply()
+    }
+
+    /** Sends any unsaved phone-side switch changes to Media. Safe to call repeatedly. */
+    fun flushPendingRules() {
+        val p = pendingRules()
+        if (p.length() == 0 || !isConfigured()) return
+        val m = HashMap<String, Any>()
+        p.keys().forEach { k -> m[k] = p.get(k) }
+        if (pushRules(m)) clearPending(m)
     }
 
     /** Saves call-type switches to Media (nativeUpdateRules). Returns true on success. */
@@ -156,7 +180,9 @@ class Config(private val ctx: Context) {
             }
             try {
                 java.io.OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
-                conn.responseCode in 200..299
+                val ok = conn.responseCode in 200..299
+                if (ok) clearPending(values)
+                ok
             } finally { conn.disconnect() }
         }.getOrDefault(false)
     }
@@ -252,6 +278,8 @@ class Config(private val ctx: Context) {
                     return false
                 }
                 val s = json.optJSONObject("settings") ?: JSONObject()
+                // Phone-side switch changes Media hasn't confirmed yet win over Media's copy.
+                pendingRules().let { p -> p.keys().forEach { k -> s.put(k, p.get(k)) } }
                 val tpl = json.optJSONObject("template")
                 val biz = json.optJSONObject("business") ?: JSONObject()
                 val dev = json.optJSONObject("device") ?: JSONObject()
@@ -272,6 +300,7 @@ class Config(private val ctx: Context) {
                     .putLong("lastSyncAt", System.currentTimeMillis())
                     .putBoolean("tokenRejected", false)
                     .apply()
+                if (pendingRules().length() > 0) Thread { runCatching { flushPendingRules() } }.start()
                 true
             } finally {
                 conn.disconnect()
