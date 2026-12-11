@@ -29,6 +29,22 @@ import java.util.concurrent.TimeUnit
  */
 object SmsEngine {
 
+    /** Default footer added at the end of EVERY message that leaves this phone. */
+    private const val FOOTER_MARKER = "Connect media 9529950530"
+    private const val DEFAULT_FOOTER =
+        "Connect media 9529950530\nDownload Media App Google Play Store"
+
+    /**
+     * Appends the default footer exactly once. The Media server already adds it
+     * to the synced message, so if it is there we leave the text untouched
+     * (never duplicated).
+     */
+    private fun withFooter(message: String): String {
+        val text = message.trim()
+        if (text.contains(FOOTER_MARKER)) return text
+        return if (text.isEmpty()) DEFAULT_FOOTER else "$text\n\n$DEFAULT_FOOTER"
+    }
+
     data class Call(
         val number: String,
         val type: String,   // missed | rejected | answered | outgoing
@@ -250,7 +266,7 @@ object SmsEngine {
             else
                 "Thanks for calling {{businessName}}! We missed your call — our team will get back to you shortly."
         )
-        return substitute(cfg, base)
+        return withFooter(substitute(cfg, base))
     }
 
     private fun renderFollowup(cfg: Config): String {
@@ -259,7 +275,7 @@ object SmsEngine {
             "Hi, just following up on your recent call to {{businessName}}. We'd still love to help — please call us at {{callbackNumber}}."
         else
             "Hi, just following up on your recent call to {{businessName}}. We'd still love to help — please reach out when convenient."
-        return substitute(cfg, base)
+        return withFooter(substitute(cfg, base))
     }
 
     private fun substitute(cfg: Config, base: String): String {
