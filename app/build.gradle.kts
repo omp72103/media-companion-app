@@ -11,8 +11,13 @@ android {
         applicationId = "com.media.companion"
         minSdk = 26
         targetSdk = 34
-        versionCode = 16
-        versionName = "2.5"
+        // CI (GitHub Actions) stamps every build with a rising number, so each push
+        // is automatically "newer" than the last and phones can update themselves
+        // without anybody editing a version by hand. 1000 is above every build ever
+        // installed in the field (codes 16 and 27), so Android accepts the update.
+        val ciRun = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+        versionCode = if (ciRun != null) 1000 + ciRun else 16
+        versionName = if (ciRun != null) "2.6.$ciRun" else "2.6-local"
     }
 
     // Release signing key comes from CI secrets (never committed — this repo is
