@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.database.ContentObserver
@@ -90,80 +91,41 @@ class CallMonitorService : Service() {
         // very first call after install gets a reply instead of being used
         // only to initialise the marker.
         if (cfg.lastCallTs == 0L) cfg.lastCallTs = System.currentTimeMillis()
-        executor.execute { cfg.sync() }
+        runAsync { cfg.sync() }
         startRingTracking()
         registerObserver()
+        // Catch-up: anything that rang while this service was dead (killed by the phone,
+        // reboot, update) is picked up now instead of being lost.
+        runAsync { CallScanner.scan(this) }
+        // Make sure the 15-minute safety-net worker exists.
+        Scheduler.ensureScheduled(this)
         return START_STICKY
+    }
+
+    /** Runs work on the single worker thread; an exception can never crash the app. */
+    private fun runAsync(block: () -> Unit) {
+        try {
+            executor.execute { runCatching(block) }
+        } catch (e: Exception) {
+            // executor already shut down
+        }
+    }
+
+    /** The user swiped the app away: some phones kill the service with it — scan once more and re-arm. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        runAsync { CallScanner.scan(this) }
+        Scheduler.scanSoon(this)
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun registerObserver() {
         if (observer != null) return
         observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                executor.execute { processNewCalls() }
+                runAsync { CallScanner.scan(this@CallMonitorService) }
             }
         }
         contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, observer!!)
-    }
-
-    private fun processNewCalls() {
-        var since = cfg.lastCallTs
-        // First-ever run: don't replay the entire call history — start from now.
-        if (since == 0L) {
-            cfg.lastCallTs = System.currentTimeMillis()
-            return
-        }
-
-        val proj = arrayOf(
-            CallLog.Calls.NUMBER,
-            CallLog.Calls.TYPE,
-            CallLog.Calls.DURATION,
-            CallLog.Calls.DATE,
-            CallLog.Calls.CACHED_NAME
-        )
-        val cur = contentResolver.query(
-            CallLog.Calls.CONTENT_URI, proj,
-            "${CallLog.Calls.DATE} > ?",
-            arrayOf(since.toString()),
-            "${CallLog.Calls.DATE} ASC"
-        ) ?: return
-
-        var maxTs = since
-        cur.use {
-            while (it.moveToNext()) {
-                val rawNumber = it.getString(0) ?: continue
-                val number = rawNumber.replace(Regex("\\D"), "").takeLast(10)
-                val type = it.getInt(1)
-                val duration = it.getLong(2)
-                val date = it.getLong(3)
-                if (date > maxTs) maxTs = date
-                if (number.length < 10) continue
-
-                // Saved in the phone's contacts? (call log caches the contact name)
-                val savedName = it.getString(4)?.trim().orEmpty()
-
-                var callType = when (type) {
-                    CallLog.Calls.OUTGOING_TYPE -> "outgoing"
-                    CallLog.Calls.MISSED_TYPE -> "missed"
-                    5 /* REJECTED_TYPE */ -> "rejected"
-                    6 /* BLOCKED_TYPE */ -> "blocked"
-                    CallLog.Calls.INCOMING_TYPE -> if (duration == 0L) "missed" else "answered"
-                    // Unknown OEM code: decide by whether the phone rang (below).
-                    else -> "unknown"
-                }
-                // Never reply to a call the phone didn't ring for — that was
-                // an outgoing call, whatever type code the phone wrote.
-                if (callType != "outgoing" && callType != "blocked" &&
-                    cfg.ringTrackingWorks() &&
-                    cfg.ringTrackingSince in 1 until date - 2000 && !cfg.rangNear(date)) {
-                    callType = "outgoing"
-                }
-                if (callType == "unknown") callType = if (duration == 0L) "missed" else "answered"
-                if (callType == "blocked") continue
-                SmsEngine.handle(this, SmsEngine.Call(number, callType, date, duration, savedName.isNotEmpty()))
-            }
-        }
-        cfg.lastCallTs = maxTs
     }
 
     override fun onDestroy() {
@@ -188,6 +150,9 @@ class CallMonitorService : Service() {
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setOngoing(true)
+            .setContentIntent(PendingIntent.getActivity(
+                this, 0, Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) b.build()
         else @Suppress("DEPRECATION") b.notification
     }

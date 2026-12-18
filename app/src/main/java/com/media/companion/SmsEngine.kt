@@ -9,9 +9,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import org.json.JSONObject
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -53,12 +50,22 @@ object SmsEngine {
         val savedInPhone: Boolean = false // caller is in this phone's contacts
     )
 
-    fun handle(context: Context, call: Call) {
+    /**
+     * Records a call that was deliberately NOT replied to (e.g. it was only noticed many
+     * hours late) so it still shows up in the dashboard's call history.
+     */
+    fun logSkipped(context: Context, call: Call, reason: String) {
+        val cfg = Config(context)
+        report(cfg, "${cfg.deviceId()}:${call.number}:${call.startTime}", call, "skipped", skipReason = reason)
+    }
+
+    fun handle(context: Context, call: Call, syncFirst: Boolean = true) {
         val cfg = Config(context)
         // Pull the latest rules + message from Media right now, so a change
         // made in Media applies to the very next call. Short timeout: if the
         // phone is offline we fall back to the last synced copy and still send.
-        cfg.sync(timeoutMs = 6000)
+        // (CallScanner syncs once for a whole batch of calls and passes false.)
+        if (syncFirst) cfg.sync(timeoutMs = 6000)
         val s = cfg.effectiveSettings()
 
         // A call from this number just arrived, so any pending follow-up for
@@ -313,9 +320,10 @@ object SmsEngine {
         channel: String = "sms"
     ) {
         runCatching {
+            // device + token are added at SEND time by the Outbox (not stored with the
+            // queued report), so a report that waited for the network still goes out
+            // with the phone's current credentials.
             val body = JSONObject().apply {
-                put("device", cfg.deviceId())
-                put("token", cfg.token())
                 put("eventId", eventId)
                 put("callerNumber", call.number)
                 put("callType", call.type)
@@ -327,16 +335,10 @@ object SmsEngine {
                 if (skipReason.isNotEmpty()) put("skipReason", skipReason)
                 if (failureReason.isNotEmpty()) put("failureReason", failureReason)
             }
-            val conn = (URL("${cfg.baseUrl()}/functions/nativeCallLog").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"; connectTimeout = 15000; readTimeout = 15000
-                doOutput = true; setRequestProperty("Content-Type", "application/json")
-            }
-            try {
-                OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
-                conn.inputStream.use { it.readBytes() }
-            } finally {
-                conn.disconnect()
-            }
+            // Sends now; if the phone is offline or Media is down the report is queued on
+            // the phone and retried by the background worker (the server de-duplicates by
+            // eventId, so a retry can never create a second row).
+            Outbox.submit(cfg, body)
         }
     }
 }

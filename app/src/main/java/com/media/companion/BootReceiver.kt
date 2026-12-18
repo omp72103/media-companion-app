@@ -3,19 +3,26 @@ package com.media.companion
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
-import androidx.core.content.ContextCompat
 
-/** Auto-restarts the monitor after a reboot so the owner never has to. */
+/**
+ * Brings the monitor back after a reboot, a dead battery, or an app update (including
+ * our own self-update). This receiver is declared in the manifest — previously it was
+ * not, so after any restart nothing ran until someone opened the app by hand.
+ */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            "com.htc.intent.action.QUICKBOOT_POWERON" -> Unit
+            else -> return
+        }
         val cfg = Config(context)
-        if (!cfg.isConfigured()) return
-        val svc = Intent(context, CallMonitorService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            ContextCompat.startForegroundService(context, svc)
-        else
-            context.startService(svc)
+        if (!cfg.isConfigured() || !cfg.consentGiven() || !cfg.monitorWanted()) return
+        Scheduler.ensureScheduled(context)
+        Scheduler.ensureService(context)
+        // Pick up calls that came in while the phone was off / the app was being updated.
+        Scheduler.scanSoon(context)
     }
 }

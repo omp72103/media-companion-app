@@ -25,6 +25,11 @@ import com.google.android.material.materialswitch.MaterialSwitch
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        /** True while the screen is visible — the updater uses it to decide between opening the installer and a notification. */
+        @Volatile var foreground = false
+    }
+
     private lateinit var cfg: Config
 
     private val permsLauncher = registerForActivityResult(
@@ -174,8 +179,37 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<MaterialButton>(R.id.btnStop).setOnClickListener {
+            // Remember the owner's choice, so the background watchdog doesn't restart it.
+            cfg.setMonitorWanted(false)
             stopService(Intent(this, CallMonitorService::class.java))
             status.text = "Stopped. No automatic replies will be sent."
+            refreshStatus()
+        }
+
+        findViewById<MaterialButton>(R.id.btnBattery).setOnClickListener { openBatterySettings() }
+
+        findViewById<MaterialButton>(R.id.btnUpdate).setOnClickListener {
+            val btn = it as MaterialButton
+            btn.isEnabled = false
+            status.text = "Checking for a new version…"
+            Thread {
+                val outcome = UpdateManager.checkAndInstall(this, userInitiated = true) { msg ->
+                    runOnUiThread { status.text = msg }
+                }
+                runOnUiThread {
+                    btn.isEnabled = true
+                    when (outcome) {
+                        UpdateManager.Outcome.NEED_PERMISSION -> {
+                            status.text = "Allow “Install unknown apps” for this app, then tap Check for update again."
+                            runCatching {
+                                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                            }
+                        }
+                        else -> status.text = cfg.updateNote.ifEmpty { "Done." }
+                    }
+                    refreshStatus()
+                }
+            }.start()
         }
 
         findViewById<MaterialButton>(R.id.btnRecheck).setOnClickListener { refreshStatus() }
@@ -212,7 +246,8 @@ class MainActivity : AppCompatActivity() {
         showSynced()
         requestPerms()
         setupSimPicker()
-        if (cfg.isConfigured()) {
+        // Start automatically only if the owner hasn't pressed Stop.
+        if (cfg.isConfigured() && cfg.monitorWanted()) {
             runCatching { startMonitor() }
         }
     }
@@ -295,7 +330,33 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::tvDiag.isInitialized) { refreshStatus(); syncAndShow() }
+        foreground = true
+        if (::tvDiag.isInitialized) {
+            refreshStatus(); syncAndShow()
+            // Re-arm the watchdog and look for an update (each is a no-op if not needed).
+            if (cfg.isConfigured() && cfg.consentGiven() && cfg.monitorWanted()) {
+                Scheduler.ensureScheduled(this)
+                Scheduler.ensureService(this)
+                Scheduler.scanSoon(this)
+            }
+            Thread { UpdateManager.checkIfDue(this) }.start()
+        }
+    }
+
+    override fun onPause() {
+        foreground = false
+        super.onPause()
+    }
+
+    /** Asks Android to exempt this app from battery optimisation (the main reason apps "stop after a few days"). */
+    private fun openBatterySettings() {
+        if (cfg.batteryUnrestricted()) {
+            Toast.makeText(this, "Already allowed ✓ (also check Auto-start in your phone's settings)", Toast.LENGTH_LONG).show()
+            return
+        }
+        val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+        val ok = runCatching { startActivity(direct) }.isSuccess
+        if (!ok) runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
     }
 
     /** Live readout of the things that must be on for replies to actually send. */
@@ -319,9 +380,17 @@ class MainActivity : AppCompatActivity() {
         if (cfg.isConfigured()) {
             sb.append("\n${mark(cfg.deviceRemotelyOn())}  Enabled from dashboard")
         }
+        sb.append("\n${mark(cfg.batteryUnrestricted())}  Allowed to run in background")
+        val queued = Outbox.pending(this)
+        if (queued > 0) sb.append("\n⚠  $queued report(s) waiting to upload (no internet?)")
+        if (cfg.lastSyncError().isNotEmpty()) sb.append("\n⚠  ${cfg.lastSyncError()}")
+        sb.append("\n\nApp v${cfg.appVersionName()}")
+        if (cfg.updateNote.isNotEmpty()) sb.append("\n${cfg.updateNote}")
         tvDiag.text = sb.toString()
         tvDiagHint.visibility = if (!sms || !callLog || !phone) View.VISIBLE else View.GONE
         findViewById<MaterialButton>(R.id.btnAdmin).visibility = if (cfg.isAdmin()) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.btnBattery).visibility = if (cfg.batteryUnrestricted()) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.tvBatteryHelp).visibility = if (cfg.batteryUnrestricted()) View.GONE else View.VISIBLE
     }
 
     private fun requestPerms() {
@@ -336,6 +405,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startMonitor() {
+        cfg.setMonitorWanted(true)
+        Scheduler.ensureScheduled(this)
         val intent = Intent(this, CallMonitorService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             ContextCompat.startForegroundService(this, intent)
