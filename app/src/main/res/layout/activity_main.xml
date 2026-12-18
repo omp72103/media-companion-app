@@ -125,6 +125,34 @@
                             android:text="Open app settings"
                             app:cornerRadius="14dp" />
                     </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnBattery"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Keep running in background"
+                        app:cornerRadius="14dp" />
+
+                    <TextView
+                        android:id="@+id/tvBatteryHelp"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:textSize="12sp"
+                        android:textColor="@color/text_secondary"
+                        android:lineSpacingMultiplier="1.2"
+                        android:text="Tap this and choose Allow / Unrestricted. On Realme, Oppo, Vivo, Xiaomi and Samsung also switch ON “Auto-start” / “Allow background activity” for this app — otherwise the phone may stop it after a few days." />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnUpdate"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Check for update"
+                        app:cornerRadius="14dp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
