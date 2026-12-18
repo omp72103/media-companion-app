@@ -9,11 +9,16 @@ on:
       - '.github/workflows/build-companion-apk.yml'
   workflow_dispatch:
 
+# One build at a time per branch, so two quick pushes can't publish out of order.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-release:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write   # needed to publish the GitHub Release that phones auto-update from
 
     steps:
       - uses: actions/checkout@v4
@@ -105,6 +110,53 @@ jobs:
             echo "- Signer certificate SHA-256: \`$CERT_SHA\`"
             echo "- Permissions: $PERMS"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare update feed (update.json)
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          BADGING=$("$BT/aapt2" dump badging "$APK")
+          VCODE=$(echo "$BADGING" | sed -n "s/^package: .*versionCode='\([^']*\)'.*/\1/p")
+          VNAME=$(echo "$BADGING" | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")
+          MINSDK=$(echo "$BADGING" | sed -n "s/^sdkVersion:'\([^']*\)'.*/\1/p")
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          SIZE=$(stat -c %s "$APK")
+          NOTES=$(printf '%s' "${COMMIT_MSG:-}" | head -n1 | cut -c1-200)
+          mkdir -p dist
+          cp "$APK" dist/app-release.apk
+          jq -n \
+            --argjson versionCode "$VCODE" \
+            --arg versionName "$VNAME" \
+            --arg sha256 "$SHA" \
+            --argjson size "$SIZE" \
+            --argjson minSdk "$MINSDK" \
+            --arg apkUrl "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VNAME}/app-release.apk" \
+            --arg notes "$NOTES" \
+            '{versionCode:$versionCode, versionName:$versionName, sha256:$sha256, size:$size, minSdk:$minSdk, apkUrl:$apkUrl, notes:$notes}' \
+            > dist/update.json
+          cat dist/update.json
+          echo "VNAME=$VNAME" >> "$GITHUB_ENV"
+
+      - name: Publish GitHub Release (main branch only)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v${VNAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Re-run of the same build number: just refresh the files.
+            gh release upload "$TAG" dist/app-release.apk dist/update.json --clobber
+          else
+            gh release create "$TAG" dist/app-release.apk dist/update.json \
+              --title "Media Companion ${VNAME}" \
+              --notes "Automatic build of commit ${GITHUB_SHA::7}. Phones with the app installed update themselves from this release." \
+              --target "$GITHUB_SHA" \
+              --latest
+          fi
 
       - name: Upload signed release APK
         uses: actions/upload-artifact@v4
