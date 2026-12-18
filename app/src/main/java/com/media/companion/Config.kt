@@ -1,11 +1,16 @@
 package com.media.companion
 
 import android.content.Context
+import android.os.Build
+import android.os.PowerManager
+import androidx.core.content.pm.PackageInfoCompat
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 /**
  * Holds the pairing config (App URL, Device ID, Token) and the cached
@@ -16,7 +21,7 @@ import java.net.URL
  * phone is briefly offline at that exact moment (sending SMS itself never
  * needs internet; only this sync and the later nativeCallLog report do).
  */
-class Config(private val ctx: Context) {
+class Config(val ctx: Context) {
     companion object { const val DEFAULT_URL = "https://media-agency.in" }
 
     private val prefs = ctx.getSharedPreferences("media_companion", Context.MODE_PRIVATE)
@@ -166,18 +171,106 @@ class Config(private val ctx: Context) {
         get() = prefs.getLong("lastCallTs", 0L)
         set(v) { prefs.edit().putLong("lastCallTs", v).apply() }
 
+    // ── Keep-alive bookkeeping ──
+
+    /**
+     * Whether the owner WANTS the monitor running. True after "Save & Start", false after
+     * "Stop auto-reply". The background watchdog only revives the monitor while this is true,
+     * so pressing Stop is respected. Phones paired before this flag existed fall back to
+     * "configured = wanted".
+     */
+    fun monitorWanted(): Boolean =
+        if (prefs.contains("monitorWanted")) prefs.getBoolean("monitorWanted", false) else isConfigured()
+    fun setMonitorWanted(v: Boolean) { prefs.edit().putBoolean("monitorWanted", v).apply() }
+
+    var lastUpdateCheckAt: Long
+        get() = prefs.getLong("updChecked", 0L)
+        set(v) { prefs.edit().putLong("updChecked", v).apply() }
+    var lastPermNagAt: Long
+        get() = prefs.getLong("updPermNag", 0L)
+        set(v) { prefs.edit().putLong("updPermNag", v).apply() }
+    /** Short human-readable result of the last self-update attempt, shown in the status panel. */
+    var updateNote: String
+        get() = prefs.getString("updNote", "") ?: ""
+        set(v) { prefs.edit().putString("updNote", v).apply() }
+
+    fun lastSyncError(): String = prefs.getString("syncErr", "") ?: ""
+    private fun setSyncError(msg: String) { prefs.edit().putString("syncErr", msg.take(160)).apply() }
+
+    @Suppress("DEPRECATION")
+    fun appVersionName(): String =
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" }.getOrDefault("")
+    @Suppress("DEPRECATION")
+    fun appVersionCode(): Long =
+        runCatching { PackageInfoCompat.getLongVersionCode(ctx.packageManager.getPackageInfo(ctx.packageName, 0)) }.getOrDefault(0L)
+
+    /** True if Android has been told not to battery-optimise (kill) this app. */
+    fun batteryUnrestricted(): Boolean =
+        runCatching { ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true }
+            .getOrDefault(false)
+
+    /**
+     * POSTs JSON to a Media backend function. Returns the HTTP status code, or -1 when the
+     * network failed (offline, timeout, DNS…). Never throws.
+     */
+    fun postJson(function: String, body: JSONObject, timeoutMs: Int = 15000): Int {
+        return try {
+            val conn = (URL("${baseUrl()}/functions/$function").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; connectTimeout = timeoutMs; readTimeout = timeoutMs
+                doOutput = true; setRequestProperty("Content-Type", "application/json")
+            }
+            try {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
+                val code = conn.responseCode
+                runCatching { (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { it.readBytes() } }
+                code
+            } finally {
+                conn.disconnect()
+            }
+        } catch (e: Exception) {
+            -1
+        }
+    }
+
+    /**
+     * Lightweight "I'm alive" ping + health report (app version, is the monitor running,
+     * reports waiting to upload, battery exemption) → nativeHeartbeat. Sent by the background
+     * worker every ~15 minutes so the dashboard can see a phone that has stopped working.
+     */
+    fun heartbeat(): Boolean {
+        if (!isConfigured()) return false
+        val body = JSONObject().apply {
+            put("device", deviceId()); put("token", token())
+            put("appVersionName", appVersionName()); put("appVersionCode", appVersionCode())
+            put("serviceRunning", CallMonitorService.isRunning)
+            put("pendingReports", Outbox.pending(ctx))
+            put("batteryUnrestricted", batteryUnrestricted())
+            put("androidSdk", Build.VERSION.SDK_INT)
+            put("phoneModel", "${Build.MANUFACTURER} ${Build.MODEL}".take(60))
+            put("lastError", lastSyncError())
+        }
+        return postJson("nativeHeartbeat", body, 12000) in 200..299
+    }
+
+    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+
     /** Pulls rules + template + contacts from nativeDeviceSync. Returns true on success. */
     fun sync(timeoutMs: Int = 15000): Boolean {
         if (!isConfigured()) return false
-        val url = "${baseUrl()}/functions/nativeDeviceSync?device=${deviceId()}&token=${token()}"
-        return runCatching {
+        val url = "${baseUrl()}/functions/nativeDeviceSync?device=${enc(deviceId())}&token=${enc(token())}"
+        return try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"; connectTimeout = timeoutMs; readTimeout = timeoutMs
             }
             try {
-                val raw = BufferedReader(InputStreamReader(conn.inputStream)).readText()
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    setSyncError(if (code == 401) "Device ID / token rejected (401)" else "Server error $code")
+                    return false
+                }
+                val raw = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                 val json = JSONObject(raw)
-                if (!json.optBoolean("success")) return false
+                if (!json.optBoolean("success")) { setSyncError("Server did not accept the sync"); return false }
                 val s = json.optJSONObject("settings") ?: JSONObject()
                 val tpl = json.optJSONObject("template")
                 val biz = json.optJSONObject("business") ?: JSONObject()
@@ -196,11 +289,15 @@ class Config(private val ctx: Context) {
                     .putBoolean("isAdmin", dev.optBoolean("isAdmin", false))
                     .putStringSet("contacts", contacts)
                     .putLong("lastSyncAt", System.currentTimeMillis())
+                    .putString("syncErr", "")
                     .apply()
                 true
             } finally {
                 conn.disconnect()
             }
-        }.getOrDefault(false)
+        } catch (e: Exception) {
+            setSyncError("Can't reach Media: ${e.javaClass.simpleName}")
+            false
+        }
     }
 }
