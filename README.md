@@ -25,19 +25,16 @@ runs in the background forever.
 ### 2. Build & install the companion app
 
 **Option A — automatic (recommended, no Android Studio):**
-The build workflow is included at `android-companion-app/.github/workflows/build-companion-apk.yml`.
-Because the Base44 GitHub sync can't host Actions workflows, push the companion app
-to its **own** GitHub repo (the `android-companion-app/` folder's contents as the repo root,
-including the `.github/` folder). Then:
-1. GitHub auto-builds on every push (or run it manually from the repo's **Actions** tab).
-2. Open the completed **"Build Companion APK"** run → scroll to **Artifacts** →
-   download `media-companion-apk`.
-3. Transfer the `app-debug.apk` to the business phone and install it.
+Every push to `main` is built and **signed** by GitHub Actions
+(`.github/workflows/build-companion-apk.yml`) and published as a **GitHub Release**:
+- Download page file: `https://github.com/omp72103/media-companion-app/releases/latest/download/app-release.apk`
+- Update feed the phones read: `.../releases/latest/download/update.json`
+- Version numbers are automatic (`versionCode = 1000 + run number`, `versionName = 2.6.<run>`).
+- Needs the repo secrets `RELEASE_KEYSTORE_B64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`.
+  **Always use the same keystore** — Android only updates an app signed with the same key.
 
 **Option B — local build:**
-- Open this `android-companion-app` folder in **Android Studio** (or run
-  `gradle assembleDebug` with JDK 17 + Android SDK installed).
-- **Run** (or Build APK) onto the business phone.
+- Open this folder in **Android Studio** and run `assembleRelease` / Run on the phone.
   (Any Android 8.0 / API 26+ phone works.)
 - On first launch, allow the requested permissions (Phone state, Call log, SMS).
 
@@ -48,14 +45,35 @@ including the `.github/` folder). Then:
 - Tap **Save & Start**, then **Sync Now** (should say "Synced ✓").
 - That's it. The phone now auto-replies to every missed/rejected call.
 
+## Staying alive (why it no longer stops after a few days)
+- **Boot receiver** — after a reboot / dead battery / app update the monitor restarts by itself.
+- **Watchdog worker (every ~15 min)** — restarts the service if Android killed it, scans the
+  call log for calls it missed, uploads queued reports, and sends a **heartbeat** to Media
+  (`nativeHeartbeat`) so the SMS App Control page shows the true state of every phone.
+- **Phone-state receiver** — Android wakes the app on every call even if the service is dead.
+- **Report outbox** — a report that can't be uploaded (offline / server down) is saved on the
+  phone and retried (the server ignores duplicates by `eventId`). Nothing is lost for 7 days.
+- **Calls found late** (phone was off for hours) are logged on the dashboard but not texted
+  after 12 hours, so customers don't get an out-of-date "sorry we missed you".
+- **Battery:** tap **Keep running in background** once on each phone and allow it. On
+  Realme / Oppo / Vivo / Xiaomi / Samsung also enable **Auto-start / background activity**.
+  No app can override those phone settings.
+
+## Auto-update
+- The app checks `update.json` about every 6 hours (and when opened). If the version is newer it
+  downloads the APK from this repo's releases, verifies the SHA-256, and installs it.
+- First time only: allow **Install unknown apps** for this app and tap **Install** once.
+  Later updates are silent on Android 12+ when Android allows it; some phone brands still ask
+  for a tap (the app shows a notification).
+- Phones still running a version older than 2.6 have no updater: install 2.6+ manually once.
+- **Never change the signing key**, and keep `targetSdk` at 34 (35 adds a time limit on this
+  type of foreground service).
+
 ## Notes
-- The app survives reboots automatically (starts on boot).
-- Rules and templates edited in **Auto Call SMS → Rules / Templates** are
-  re-synced to the phone on each Sync and after restarts.
-- If the phone is offline when a call lands, the SMS still sends (it uses the
-  SIM) and the report is retried on next sync.
-- To change the business phone, just install the app on the new phone and
-  re-pair with the same Device ID & Token.
+- Rules and templates edited in the Media web app are re-synced to the phone on every call
+  and about hourly.
+- To change the business phone, install the app on the new phone and re-pair with the same
+  Device ID & Token.
 
 ## Project structure
 ```
@@ -72,5 +90,12 @@ android-companion-app/
             ├── MainActivity.kt        # setup screen
             ├── CallMonitorService.kt  # foreground call-log watcher
             ├── SmsEngine.kt           # rule eval + send + report
-            ├── Config.kt              # pairing + cached sync
-            └── BootReceiver.kt        # auto-start on boot
+            ├── Config.kt              # pairing + cached sync + heartbeat
+            ├── BootReceiver.kt        # auto-start on boot / after update
+            ├── Scheduler.kt           # schedules the 15-min watchdog
+            ├── MonitorWorker.kt       # watchdog: restart, scan, heartbeat, upload, update check
+            ├── CallScanner.kt         # call-log scan (shared by service + worker)
+            ├── PhoneStateReceiver.kt  # wakes the app on every call
+            ├── Outbox.kt              # retry queue for reports
+            ├── UpdateManager.kt       # self-update from GitHub Releases
+            └── InstallResultReceiver.kt
