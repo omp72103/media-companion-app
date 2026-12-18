@@ -30,11 +30,16 @@ object Scheduler {
         }
     }
 
-    /** Runs one extra pass right now (after a call ends, after boot…). Collapses repeated requests. */
+    /**
+     * Runs one extra pass a few seconds from now (after a call ends, after boot…). The short
+     * delay matters: Android writes the call-log row a moment AFTER the call ends, so a scan
+     * that ran instantly could find nothing and the call would wait for the next 15-min pass.
+     */
     fun scanSoon(ctx: Context) {
         runCatching {
             val req = OneTimeWorkRequestBuilder<MonitorWorker>()
                 .setConstraints(Constraints.NONE)
+                .setInitialDelay(10, TimeUnit.SECONDS)
                 .build()
             WorkManager.getInstance(ctx.applicationContext)
                 .enqueueUniqueWork(ONCE, ExistingWorkPolicy.APPEND_OR_REPLACE, req)
