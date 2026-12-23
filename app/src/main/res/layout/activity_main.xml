@@ -135,6 +135,15 @@
                         android:text="Keep running in background"
                         app:cornerRadius="14dp" />
 
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAutostart"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Allow auto-start &amp; background activity"
+                        app:cornerRadius="14dp" />
+
                     <TextView
                         android:id="@+id/tvBatteryHelp"
                         android:layout_width="match_parent"
@@ -143,7 +152,7 @@
                         android:textSize="12sp"
                         android:textColor="@color/text_secondary"
                         android:lineSpacingMultiplier="1.2"
-                        android:text="Tap this and choose Allow / Unrestricted. On Realme, Oppo, Vivo, Xiaomi and Samsung also switch ON “Auto-start” / “Allow background activity” for this app — otherwise the phone may stop it after a few days." />
+                        android:text="Step 1: tap “Keep running in background” and choose Allow / Unrestricted. Step 2: tap “Allow auto-start &amp; background activity” and switch ON Auto-start, Allow background activity and Allow activity in background for this app. On OPPO / Realme also set Battery → “Allow background activity”, and in the recent-apps screen lock this app (pull down on its card). Without this, Battery Saver stops the replies." />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnUpdate"
