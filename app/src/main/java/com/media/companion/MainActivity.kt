@@ -187,6 +187,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<MaterialButton>(R.id.btnBattery).setOnClickListener { openBatterySettings() }
+        findViewById<MaterialButton>(R.id.btnAutostart).setOnClickListener { OemSettings.openAutoStartOrAppSettings(this) }
 
         findViewById<MaterialButton>(R.id.btnUpdate).setOnClickListener {
             val btn = it as MaterialButton
@@ -381,6 +382,8 @@ class MainActivity : AppCompatActivity() {
             sb.append("\n${mark(cfg.deviceRemotelyOn())}  Enabled from dashboard")
         }
         sb.append("\n${mark(cfg.batteryUnrestricted())}  Allowed to run in background")
+        if (cfg.batterySaverOn()) sb.append("\n⚠  Battery Saver is ON — allow background + auto-start below or replies can stop")
+        if (cfg.backgroundRestricted()) sb.append("\n⚠  Background use is RESTRICTED for this app — set it to Unrestricted")
         val queued = Outbox.pending(this)
         if (queued > 0) sb.append("\n⚠  $queued report(s) waiting to upload (no internet?)")
         if (cfg.lastSyncError().isNotEmpty()) sb.append("\n⚠  ${cfg.lastSyncError()}")
@@ -389,8 +392,12 @@ class MainActivity : AppCompatActivity() {
         tvDiag.text = sb.toString()
         tvDiagHint.visibility = if (!sms || !callLog || !phone) View.VISIBLE else View.GONE
         findViewById<MaterialButton>(R.id.btnAdmin).visibility = if (cfg.isAdmin()) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.btnBattery).visibility = if (cfg.batteryUnrestricted()) View.GONE else View.VISIBLE
-        findViewById<View>(R.id.tvBatteryHelp).visibility = if (cfg.batteryUnrestricted()) View.GONE else View.VISIBLE
+        // The auto-start step stays visible even when the battery exemption is on: OPPO / Realme /
+        // Vivo / Xiaomi keep a second, private list that Android cannot tell us about.
+        val battOk = cfg.batteryUnrestricted() && !cfg.backgroundRestricted()
+        findViewById<View>(R.id.btnBattery).visibility = if (battOk) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.btnAutostart).visibility = View.VISIBLE
+        findViewById<View>(R.id.tvBatteryHelp).visibility = View.VISIBLE
     }
 
     private fun requestPerms() {
