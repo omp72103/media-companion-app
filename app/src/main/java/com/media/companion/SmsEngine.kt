@@ -80,6 +80,8 @@ object SmsEngine {
         // Master kill-switch: the dashboard can turn this specific device off
         // (or mark it inactive). That overrides every local rule.
         if (cfg.isConfigured() && !cfg.deviceRemotelyOn()) skipReason = "disabled_by_dashboard"
+        // The business owner blocked this caller in the Media app: never auto-reply to them.
+        else if (cfg.isBlockedNumber(call.number)) skipReason = "blocked_by_owner"
         else if (!s.optBoolean("enabled")) skipReason = "auto_sms_disabled"
         else if (call.type == "missed" && !s.optBoolean("triggerMissed")) skipReason = "missed_trigger_disabled"
         else if (call.type == "rejected" && !s.optBoolean("triggerRejected")) skipReason = "rejected_trigger_disabled"
@@ -173,6 +175,7 @@ object SmsEngine {
         val cfg = Config(context)
         if (!cfg.localFollowupEnabled()) return
         if (!cfg.effectiveSettings().optBoolean("enabled")) return
+        if (cfg.isBlockedNumber(number)) return
         // They reconnected in the meantime → skip.
         if (hasCallSince(context, number, baseTime)) return
 
