@@ -65,6 +65,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- Alarm-based watchdog: still fires under Battery Saver / Doze and wakes the app. -->
+        <receiver
+            android:name=".WatchdogReceiver"
+            android:exported="false" />
+
         <!-- Receives the result of a self-update install. -->
         <receiver
             android:name=".InstallResultReceiver"

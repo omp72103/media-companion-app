@@ -26,6 +26,22 @@ class PhoneStateReceiver : BroadcastReceiver() {
                 Scheduler.ensureService(context)
                 // The call-log row is written a moment after the call ends — scan shortly after.
                 Scheduler.scanSoon(context)
+                // Battery Saver can hold that WorkManager job back for many minutes, so ALSO scan
+                // right here while Android is keeping this receiver alive. CallScanner has a lock
+                // and a 'last handled call' marker, so a call is never answered twice.
+                val app = context.applicationContext
+                val pending = goAsync()
+                Thread {
+                    try {
+                        Thread.sleep(3_000)
+                        Watchdog.runPassQuick(app)
+                        Thread.sleep(5_000)
+                        Watchdog.runPassQuick(app)
+                    } catch (_: Exception) {
+                    } finally {
+                        pending.finish()
+                    }
+                }.start()
             }
         }
     }

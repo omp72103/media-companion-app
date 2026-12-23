@@ -28,6 +28,8 @@ object Scheduler {
             WorkManager.getInstance(ctx.applicationContext)
                 .enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, req)
         }
+        // Second, independent safety net that Battery Saver does not defer (see Watchdog).
+        Watchdog.ensureArmed(ctx)
     }
 
     /**

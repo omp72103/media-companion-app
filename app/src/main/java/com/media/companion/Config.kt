@@ -138,6 +138,25 @@ class Config(val ctx: Context) {
             } finally { conn.disconnect() }
         }.getOrDefault(false)
     }
+    /**
+     * Numbers the business owner blocked in the Media app (last 10 digits). A blocked number
+     * never gets an auto SMS — not the reply and not the follow-up. Comes from the synced
+     * settings, so it is also enforced while the phone is offline.
+     */
+    fun blockedNumbers(): Set<String> {
+        val arr = cachedSettings()?.optJSONArray("blockedNumbers") ?: return emptySet()
+        val out = HashSet<String>()
+        for (i in 0 until arr.length()) {
+            val n = arr.optString(i).replace(Regex("\\D"), "").takeLast(10)
+            if (n.length >= 5) out.add(n)
+        }
+        return out
+    }
+    fun isBlockedNumber(number: String): Boolean {
+        val n = number.replace(Regex("\\D"), "").takeLast(10)
+        return n.isNotEmpty() && blockedNumbers().contains(n)
+    }
+
     fun effectiveBusinessName(): String = businessName()
     fun effectiveCallback(): String = callbackNumber().ifEmpty { devicePhone() }
     fun lastSyncAt(): Long = prefs.getLong("lastSyncAt", 0L)
@@ -194,6 +213,15 @@ class Config(val ctx: Context) {
         get() = prefs.getString("updNote", "") ?: ""
         set(v) { prefs.edit().putString("updNote", v).apply() }
 
+    /** When the AlarmManager watchdog is next due (epoch ms). Used to re-arm it only when needed. */
+    var watchdogDueAt: Long
+        get() = prefs.getLong("wdDue", 0L)
+        set(v) { prefs.edit().putLong("wdDue", v).apply() }
+    /** Last time a full safety pass (scan + heartbeat) completed, from any trigger. */
+    var lastPassAt: Long
+        get() = prefs.getLong("lastPass", 0L)
+        set(v) { prefs.edit().putLong("lastPass", v).apply() }
+
     fun lastSyncError(): String = prefs.getString("syncErr", "") ?: ""
     private fun setSyncError(msg: String) { prefs.edit().putString("syncErr", msg.take(160)).apply() }
 
@@ -208,6 +236,16 @@ class Config(val ctx: Context) {
     fun batteryUnrestricted(): Boolean =
         runCatching { ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true }
             .getOrDefault(false)
+
+    /** Battery Saver (power-save mode) is switched on right now. */
+    fun batterySaverOn(): Boolean =
+        runCatching { ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true }.getOrDefault(false)
+
+    /** The user (or the phone's battery manager) put this app on "Restricted" background usage. */
+    fun backgroundRestricted(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+            runCatching { ctx.getSystemService(android.app.ActivityManager::class.java)?.isBackgroundRestricted == true }.getOrDefault(false)
+        else false
 
     /**
      * POSTs JSON to a Media backend function. Returns the HTTP status code, or -1 when the
@@ -248,6 +286,9 @@ class Config(val ctx: Context) {
             put("androidSdk", Build.VERSION.SDK_INT)
             put("phoneModel", "${Build.MANUFACTURER} ${Build.MODEL}".take(60))
             put("lastError", lastSyncError())
+            put("batterySaverOn", batterySaverOn())
+            put("backgroundRestricted", backgroundRestricted())
+            put("lastPassAt", lastPassAt)
         }
         return postJson("nativeHeartbeat", body, 12000) in 200..299
     }
