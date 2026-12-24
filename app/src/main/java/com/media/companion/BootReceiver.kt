@@ -21,7 +21,8 @@ class BootReceiver : BroadcastReceiver() {
         val cfg = Config(context)
         if (!cfg.isConfigured() || !cfg.consentGiven() || !cfg.monitorWanted()) return
         Scheduler.ensureScheduled(context)
-        Scheduler.ensureService(context)
+        // Android restricts dataSync foreground-service starts from boot on newer releases.
+        // Use scheduled recovery rather than assuming the service can start at boot.
         // Pick up calls that came in while the phone was off / the app was being updated.
         Scheduler.scanSoon(context)
     }
