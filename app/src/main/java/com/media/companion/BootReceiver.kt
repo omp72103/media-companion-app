@@ -20,10 +20,12 @@ class BootReceiver : BroadcastReceiver() {
         }
         val cfg = Config(context)
         if (!cfg.isConfigured() || !cfg.consentGiven() || !cfg.monitorWanted()) return
+        // Alarms are cleared on reboot even if the saved due time looks valid.
+        Watchdog.arm(context)
         Scheduler.ensureScheduled(context)
-        // Android restricts dataSync foreground-service starts from boot on newer releases.
-        // Use scheduled recovery rather than assuming the service can start at boot.
-        // Pick up calls that came in while the phone was off / the app was being updated.
+        // Best-effort foreground recovery, with a delayed scan as the fallback if Android
+        // denies a background service start. The current app targets API 34.
+        Scheduler.ensureService(context)
         Scheduler.scanSoon(context)
     }
 }
