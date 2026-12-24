@@ -370,6 +370,7 @@ class MainActivity : AppCompatActivity() {
         val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
             granted(Manifest.permission.POST_NOTIFICATIONS) else true
         val running = CallMonitorService.isRunning
+        val powerReady = cfg.batteryUnrestricted() && !cfg.backgroundRestricted()
 
         fun mark(b: Boolean) = if (b) "✔" else "✘"
         val sb = StringBuilder()
@@ -381,12 +382,18 @@ class MainActivity : AppCompatActivity() {
         if (cfg.isConfigured()) {
             sb.append("\n${mark(cfg.deviceRemotelyOn())}  Enabled from dashboard")
         }
-        sb.append("\n${mark(cfg.batteryUnrestricted())}  Allowed to run in background")
+        sb.append("\n${mark(cfg.batteryUnrestricted())}  Battery optimization exemption")
+        if (!powerReady) sb.append("\n⚠  Enable Unrestricted battery usage and Auto-start in phone settings.")
         if (cfg.batterySaverOn()) sb.append("\n⚠  Battery Saver is ON — allow background + auto-start below or replies can stop")
         if (cfg.backgroundRestricted()) sb.append("\n⚠  Background use is RESTRICTED for this app — set it to Unrestricted")
         val queued = Outbox.pending(this)
         if (queued > 0) sb.append("\n⚠  $queued report(s) waiting to upload (no internet?)")
         if (cfg.lastSyncError().isNotEmpty()) sb.append("\n⚠  ${cfg.lastSyncError()}")
+        if (cfg.monitorWanted() && cfg.isConfigured() && cfg.lastPassAt > 0L) {
+            val ageMinutes = (System.currentTimeMillis() - cfg.lastPassAt).coerceAtLeast(0L) / 60_000L
+            sb.append("\nLast background check: ${ageMinutes} min ago")
+            if (ageMinutes > 45L) sb.append(" — ⚠ Delayed by Android / battery settings")
+        }
         sb.append("\n\nApp v${cfg.appVersionName()}")
         if (cfg.updateNote.isNotEmpty()) sb.append("\n${cfg.updateNote}")
         tvDiag.text = sb.toString()
