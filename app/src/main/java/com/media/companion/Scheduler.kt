@@ -44,7 +44,7 @@ object Scheduler {
                 .setInitialDelay(10, TimeUnit.SECONDS)
                 .build()
             WorkManager.getInstance(ctx.applicationContext)
-                .enqueueUniqueWork(ONCE, ExistingWorkPolicy.APPEND_OR_REPLACE, req)
+                .enqueueUniqueWork(ONCE, ExistingWorkPolicy.REPLACE, req)
         }
     }
 
