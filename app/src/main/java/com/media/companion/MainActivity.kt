@@ -31,6 +31,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var cfg: Config
+    private var powerPromptShown = false
+    private var permissionRequestInFlight = false
 
     private val permsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -39,7 +41,15 @@ class MainActivity : AppCompatActivity() {
         // refresh the SIM list now, since reading active subscriptions
         // requires READ_PHONE_STATE and the earlier call in onCreate() may
         // have run before the user actually answered the dialog.
+        permissionRequestInFlight = false
         setupSimPicker()
+        if (::tvDiag.isInitialized) {
+            refreshStatus()
+            if (cfg.isConfigured() && cfg.consentGiven() && cfg.monitorWanted() && hasCorePermissions()) {
+                runCatching { startMonitor() }
+                maybePromptBackgroundAccess()
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -164,10 +174,18 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<MaterialButton>(R.id.btnSave).setOnClickListener {
             persistAll()
+            if (!cfg.isConfigured()) {
+                status.text = "Enter Device ID & Token first."
+                return@setOnClickListener
+            }
+            cfg.setMonitorWanted(true)
             requestPerms()
-            runCatching { startMonitor() }
-            status.text = "Saved. Replying to calls automatically."
-            Toast.makeText(this, "Saved & started", Toast.LENGTH_SHORT).show()
+            if (hasCorePermissions()) {
+                runCatching { startMonitor() }
+                if (!permissionRequestInFlight) maybePromptBackgroundAccess()
+            }
+            status.text = "Saved. Check permissions and the background status below."
+            Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
             syncAndShow()
         }
 
@@ -248,8 +266,9 @@ class MainActivity : AppCompatActivity() {
         requestPerms()
         setupSimPicker()
         // Start automatically only if the owner hasn't pressed Stop.
-        if (cfg.isConfigured() && cfg.monitorWanted()) {
+        if (cfg.isConfigured() && cfg.monitorWanted() && hasCorePermissions()) {
             runCatching { startMonitor() }
+            if (!permissionRequestInFlight) maybePromptBackgroundAccess()
         }
     }
 
@@ -335,10 +354,11 @@ class MainActivity : AppCompatActivity() {
         if (::tvDiag.isInitialized) {
             refreshStatus(); syncAndShow()
             // Re-arm the watchdog and look for an update (each is a no-op if not needed).
-            if (cfg.isConfigured() && cfg.consentGiven() && cfg.monitorWanted()) {
+            if (cfg.isConfigured() && cfg.consentGiven() && cfg.monitorWanted() && hasCorePermissions()) {
                 Scheduler.ensureScheduled(this)
                 Scheduler.ensureService(this)
                 Scheduler.scanSoon(this)
+                if (!permissionRequestInFlight) maybePromptBackgroundAccess()
             }
             Thread { UpdateManager.checkIfDue(this) }.start()
         }
@@ -349,10 +369,25 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
     }
 
-    /** Asks Android to exempt this app from battery optimisation (the main reason apps "stop after a few days"). */
+    /** Explain the one-time OS permission before sending the owner to the system settings. */
+    private fun maybePromptBackgroundAccess() {
+        if (powerPromptShown || permissionRequestInFlight || isFinishing ||
+            !cfg.isConfigured() || !cfg.consentGiven() || !cfg.monitorWanted() ||
+            (cfg.batteryUnrestricted() && !cfg.backgroundRestricted())) return
+        powerPromptShown = true
+        AlertDialog.Builder(this)
+            .setTitle("Keep automatic SMS working")
+            .setMessage("Allow Media Companion to keep working when the screen is off or Battery Saver is on. Android will ask for your permission. Also choose Unrestricted battery usage and enable Auto-start in your phone's settings where available. This may use more battery; you can stop replies or revoke access at any time.")
+            .setPositiveButton("Allow background use") { _, _ -> openBatterySettings() }
+            .setNegativeButton("Not now", null)
+            .show()
+    }
+
+    /** Asks Android to exempt this app from battery optimisation. */
     private fun openBatterySettings() {
         if (cfg.batteryUnrestricted()) {
-            Toast.makeText(this, "Already allowed ✓ (also check Auto-start in your phone's settings)", Toast.LENGTH_LONG).show()
+            // The system exemption and the app's background restriction are separate.
+            OemSettings.openAppSettings(this)
             return
         }
         val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
@@ -370,6 +405,7 @@ class MainActivity : AppCompatActivity() {
         val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
             granted(Manifest.permission.POST_NOTIFICATIONS) else true
         val running = CallMonitorService.isRunning
+        val powerReady = cfg.batteryUnrestricted() && !cfg.backgroundRestricted()
 
         fun mark(b: Boolean) = if (b) "✔" else "✘"
         val sb = StringBuilder()
@@ -381,12 +417,18 @@ class MainActivity : AppCompatActivity() {
         if (cfg.isConfigured()) {
             sb.append("\n${mark(cfg.deviceRemotelyOn())}  Enabled from dashboard")
         }
-        sb.append("\n${mark(cfg.batteryUnrestricted())}  Allowed to run in background")
+        sb.append("\n${mark(cfg.batteryUnrestricted())}  Battery optimization exemption")
+        if (!powerReady) sb.append("\n⚠  Enable Unrestricted battery usage and Auto-start in phone settings.")
         if (cfg.batterySaverOn()) sb.append("\n⚠  Battery Saver is ON — allow background + auto-start below or replies can stop")
         if (cfg.backgroundRestricted()) sb.append("\n⚠  Background use is RESTRICTED for this app — set it to Unrestricted")
         val queued = Outbox.pending(this)
         if (queued > 0) sb.append("\n⚠  $queued report(s) waiting to upload (no internet?)")
         if (cfg.lastSyncError().isNotEmpty()) sb.append("\n⚠  ${cfg.lastSyncError()}")
+        if (cfg.monitorWanted() && cfg.isConfigured() && cfg.lastPassAt > 0L) {
+            val ageMinutes = (System.currentTimeMillis() - cfg.lastPassAt).coerceAtLeast(0L) / 60_000L
+            sb.append("\nLast background check: ${ageMinutes} min ago")
+            if (ageMinutes > 45L) sb.append(" — ⚠ Delayed by Android / battery settings")
+        }
         sb.append("\n\nApp v${cfg.appVersionName()}")
         if (cfg.updateNote.isNotEmpty()) sb.append("\n${cfg.updateNote}")
         tvDiag.text = sb.toString()
@@ -400,7 +442,12 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.tvBatteryHelp).visibility = View.VISIBLE
     }
 
+    private fun hasCorePermissions(): Boolean =
+        listOf(Manifest.permission.SEND_SMS, Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_PHONE_STATE)
+            .all { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }
+
     private fun requestPerms() {
+        if (permissionRequestInFlight) return
         val perms = mutableListOf(
             Manifest.permission.READ_PHONE_STATE,
             Manifest.permission.READ_CALL_LOG,
@@ -408,10 +455,15 @@ class MainActivity : AppCompatActivity() {
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
             perms.add(Manifest.permission.POST_NOTIFICATIONS)
-        permsLauncher.launch(perms.toTypedArray())
+        val missing = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) {
+            permissionRequestInFlight = true
+            permsLauncher.launch(missing.toTypedArray())
+        }
     }
 
     private fun startMonitor() {
+        if (!cfg.isConfigured() || !cfg.consentGiven() || !hasCorePermissions()) return
         cfg.setMonitorWanted(true)
         Scheduler.ensureScheduled(this)
         val intent = Intent(this, CallMonitorService::class.java)

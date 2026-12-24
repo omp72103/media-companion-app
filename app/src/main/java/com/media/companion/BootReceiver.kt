@@ -20,9 +20,12 @@ class BootReceiver : BroadcastReceiver() {
         }
         val cfg = Config(context)
         if (!cfg.isConfigured() || !cfg.consentGiven() || !cfg.monitorWanted()) return
+        // Alarms are cleared on reboot even if the saved due time looks valid.
+        Watchdog.arm(context)
         Scheduler.ensureScheduled(context)
+        // Best-effort foreground recovery, with a delayed scan as the fallback if Android
+        // denies a background service start. The current app targets API 34.
         Scheduler.ensureService(context)
-        // Pick up calls that came in while the phone was off / the app was being updated.
         Scheduler.scanSoon(context)
     }
 }
