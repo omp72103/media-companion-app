@@ -45,7 +45,14 @@ object Watchdog {
         val now = System.currentTimeMillis()
         val due = cfg.watchdogDueAt
         // Missing, already past (the alarm was lost, e.g. after a reboot) or absurdly far away.
-        if (due <= now || due > now + INTERVAL_MS + 60_000L) arm(ctx)
+        // A persisted timestamp is not proof an alarm survived device reboot.
+        // Replacing our single PendingIntent is safe and avoids duplicate alarms.
+        val app = ctx.applicationContext
+        val active = PendingIntent.getBroadcast(
+            app, REQ, Intent(app, WatchdogReceiver::class.java).setAction("com.media.companion.WATCHDOG"),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (active == null || due <= now || due > now + INTERVAL_MS + 60_000L) arm(ctx)
     }
 
     /** Just the part that sends replies: scan the call log (used right after a call ends). */
@@ -86,7 +93,7 @@ class WatchdogReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
         val cfg = Config(app)
-        if (!cfg.isConfigured() || !cfg.monitorWanted()) return
+        if (!cfg.isConfigured() || !cfg.consentGiven() || !cfg.monitorWanted()) return
         Watchdog.arm(app)
         val pending = goAsync()
         Thread {
