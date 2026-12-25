@@ -248,6 +248,14 @@ class Config(val ctx: Context) {
         else false
 
     /**
+     * The owner has opened the OEM "Auto-start" screen at least once. Android gives no way to
+     * read the Auto-start toggle itself (it is a private OEM list), so this only records that
+     * we sent them there — used to stop re-nagging once both power settings are handled.
+     */
+    fun autostartAcknowledged(): Boolean = prefs.getBoolean("autostartAck", false)
+    fun setAutostartAcknowledged(v: Boolean) { prefs.edit().putBoolean("autostartAck", v).apply() }
+
+    /**
      * POSTs JSON to a Media backend function. Returns the HTTP status code, or -1 when the
      * network failed (offline, timeout, DNS…). Never throws.
      */
