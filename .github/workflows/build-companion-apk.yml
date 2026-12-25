@@ -166,6 +166,27 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
+      # Google Play requires an Android App Bundle (.aab), not an APK. Built with the
+      # same signing config/keystore as the APK. This is the upload key; when the app is
+      # created on Play, enroll this key so Play App Signing re-signs builds consistently.
+      - name: Build signed release AAB (for Google Play)
+        env:
+          RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/media-companion-release.jks
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+        run: |
+          set -uo pipefail
+          ./gradlew bundleRelease --no-daemon --stacktrace 2>&1 | tee -a gradle-build.log
+          test -s app/build/outputs/bundle/release/app-release.aab
+
+      - name: Upload signed release AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: media-companion-release-aab
+          path: app/build/outputs/bundle/release/app-release.aab
+          retention-days: 90
+          if-no-files-found: error
+
       - name: Upload build log (always, for debugging)
         if: always()
         uses: actions/upload-artifact@v4
