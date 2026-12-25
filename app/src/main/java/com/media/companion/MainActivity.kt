@@ -205,7 +205,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<MaterialButton>(R.id.btnBattery).setOnClickListener { openBatterySettings() }
-        findViewById<MaterialButton>(R.id.btnAutostart).setOnClickListener { OemSettings.openAutoStartOrAppSettings(this) }
+        findViewById<MaterialButton>(R.id.btnAutostart).setOnClickListener {
+            cfg.setAutostartAcknowledged(true)
+            OemSettings.openAutoStartOrAppSettings(this)
+        }
 
         findViewById<MaterialButton>(R.id.btnUpdate).setOnClickListener {
             val btn = it as MaterialButton
@@ -369,17 +372,36 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
     }
 
-    /** Explain the one-time OS permission before sending the owner to the system settings. */
+    /**
+     * Guides the owner through the two OS settings that let replies survive a switch-off +
+     * restart or Battery / Power-saving mode: the battery-optimisation exemption (a one-tap
+     * Android dialog) and the OEM "Auto-start" switch (Realme/Oppo/Vivo/Xiaomi/Samsung block the
+     * app after a reboot without it, and Android gives no way to turn it on from code). Shown
+     * once per app open until BOTH are handled, so it keeps reminding the owner instead of
+     * being a single easy-to-miss prompt.
+     */
     private fun maybePromptBackgroundAccess() {
         if (powerPromptShown || permissionRequestInFlight || isFinishing ||
-            !cfg.isConfigured() || !cfg.consentGiven() || !cfg.monitorWanted() ||
-            (cfg.batteryUnrestricted() && !cfg.backgroundRestricted())) return
+            !cfg.isConfigured() || !cfg.consentGiven() || !cfg.monitorWanted()) return
+        val batteryOk = cfg.batteryUnrestricted() && !cfg.backgroundRestricted()
+        if (batteryOk && cfg.autostartAcknowledged()) return
         powerPromptShown = true
+
+        val msg = buildString {
+            append("So replies keep working after the phone is switched off and on, restarted, or put in Battery / Power-saving mode, this phone needs two settings:\n\n")
+            if (!batteryOk) append("1)  Allow background use — tap \u201CAllow background\u201D, then choose Allow / Unrestricted when Android asks.\n")
+            if (!cfg.autostartAcknowledged()) append("2)  Turn ON Auto-start for this app — tap \u201COpen Auto-start\u201D. Realme, Oppo, Vivo, Xiaomi and Samsung block the app after a restart until this is on, and no app can switch it on for you.\n")
+            if (cfg.batterySaverOn()) append("\nYour phone is in Battery / Power-saving mode right now. In Ultra / Super power-saving the phone fully pauses apps \u2014 any replies are sent as soon as that mode is turned off or you open this app.")
+        }
         AlertDialog.Builder(this)
-            .setTitle("Keep automatic SMS working")
-            .setMessage("Allow Media Companion to keep working when the screen is off or Battery Saver is on. Android will ask for your permission. Also choose Unrestricted battery usage and enable Auto-start in your phone's settings where available. This may use more battery; you can stop replies or revoke access at any time.")
-            .setPositiveButton("Allow background use") { _, _ -> openBatterySettings() }
-            .setNegativeButton("Not now", null)
+            .setTitle("Keep replies working after a restart")
+            .setMessage(msg)
+            .setPositiveButton("Allow background") { _, _ -> openBatterySettings() }
+            .setNeutralButton("Open Auto-start") { _, _ ->
+                cfg.setAutostartAcknowledged(true)
+                OemSettings.openAutoStartOrAppSettings(this)
+            }
+            .setNegativeButton("Later", null)
             .show()
     }
 
@@ -419,7 +441,7 @@ class MainActivity : AppCompatActivity() {
         }
         sb.append("\n${mark(cfg.batteryUnrestricted())}  Battery optimization exemption")
         if (!powerReady) sb.append("\n⚠  Enable Unrestricted battery usage and Auto-start in phone settings.")
-        if (cfg.batterySaverOn()) sb.append("\n⚠  Battery Saver is ON — allow background + auto-start below or replies can stop")
+        if (cfg.batterySaverOn()) sb.append("\n⚠  Battery/Power-saving mode is ON — in Ultra/Super power-saving the phone pauses this app; replies catch up once it's turned off or the app is opened")
         if (cfg.backgroundRestricted()) sb.append("\n⚠  Background use is RESTRICTED for this app — set it to Unrestricted")
         val queued = Outbox.pending(this)
         if (queued > 0) sb.append("\n⚠  $queued report(s) waiting to upload (no internet?)")
