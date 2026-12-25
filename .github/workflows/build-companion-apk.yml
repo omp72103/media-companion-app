@@ -158,6 +158,27 @@ jobs:
               --latest
           fi
 
+      # Non-main branches: publish a PRERELEASE (never marked "latest") so the APK is
+      # downloadable from github.com for manual testing, while phones that self-update from
+      # releases/latest keep their current build and are not touched.
+      - name: Publish test prerelease (non-main branches)
+        if: github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BR="${GITHUB_REF_NAME}"
+          TAG="test-${BR}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/app-release.apk dist/update.json --clobber
+          else
+            gh release create "$TAG" dist/app-release.apk dist/update.json \
+              --title "TEST build — ${BR} (v${VNAME})" \
+              --notes "Test build of ${GITHUB_SHA::7} from branch ${BR}. NOT auto-installed by phones (not marked latest). Manual testing only." \
+              --target "$GITHUB_SHA" \
+              --prerelease
+          fi
+
       - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
