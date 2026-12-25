@@ -145,6 +145,22 @@ object SmsEngine {
         }
 
         if (smsAllowed) report(cfg, eventId, call, outcome, message = message, failureReason = failure)
+
+        // Optional WhatsApp channel (owner-enabled, off by default). Queue the same reply; the
+        // WhatsApp outbox opens WhatsApp and the accessibility service taps Send, retrying on
+        // later passes if a background launch was blocked. SMS above stays the reliable channel.
+        val whatsappAllowed = s.optBoolean("adminWhatsappAllowed", true)
+        if (cfg.whatsappEnabled() && whatsappAllowed) {
+            runCatching { WhatsAppOutbox.enqueue(context, "$eventId:wa", call, message) }
+        }
+    }
+
+    /** Public reporter for the WhatsApp channel (used by WhatsAppOutbox once a send is tapped). */
+    fun reportChannel(
+        context: Context, eventId: String, call: Call, outcome: String,
+        message: String, channel: String
+    ) {
+        report(Config(context), eventId, call, outcome, message = message, channel = channel)
     }
 
     // ── Follow-up SMS scheduling (WorkManager) ──

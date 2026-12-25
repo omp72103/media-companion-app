@@ -61,6 +61,7 @@ object Watchdog {
         val cfg = Config(app)
         if (!cfg.isConfigured() || !cfg.consentGiven() || !cfg.monitorWanted()) return
         runCatching { CallScanner.scan(app) }
+        runCatching { WhatsAppOutbox.drain(app) }
     }
 
     /**
@@ -77,6 +78,7 @@ object Watchdog {
             if (cfg.consentGiven() && cfg.monitorWanted()) {
                 Scheduler.ensureService(app)
                 CallScanner.scan(app)
+                WhatsAppOutbox.drain(app)
             }
             cfg.lastPassAt = System.currentTimeMillis()
             cfg.heartbeat()

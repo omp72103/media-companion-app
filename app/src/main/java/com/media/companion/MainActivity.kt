@@ -210,6 +210,20 @@ class MainActivity : AppCompatActivity() {
             OemSettings.openAutoStartOrAppSettings(this)
         }
 
+        findViewById<MaterialSwitch>(R.id.swWhatsapp).apply {
+            isChecked = cfg.whatsappEnabled()
+            setOnCheckedChangeListener { _, on ->
+                if (bindingRules) return@setOnCheckedChangeListener
+                if (on) {
+                    if (!cfg.whatsappEnabled()) promptEnableWhatsapp()
+                } else {
+                    cfg.setWhatsappEnabled(false)
+                    refreshStatus()
+                }
+            }
+        }
+        findViewById<MaterialButton>(R.id.btnWhatsappSetup).setOnClickListener { openAccessibilitySettings() }
+
         findViewById<MaterialButton>(R.id.btnUpdate).setOnClickListener {
             val btn = it as MaterialButton
             btn.isEnabled = false
@@ -361,6 +375,7 @@ class MainActivity : AppCompatActivity() {
                 Scheduler.ensureScheduled(this)
                 Scheduler.ensureService(this)
                 Scheduler.scanSoon(this)
+                runCatching { WhatsAppOutbox.drain(this) }
                 if (!permissionRequestInFlight) maybePromptBackgroundAccess()
             }
             Thread { UpdateManager.checkIfDue(this) }.start()
@@ -405,6 +420,34 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** Warns about the payment-block risk, then (on confirm) turns WhatsApp on and opens the
+     *  accessibility settings so the user can enable the service. */
+    private fun promptEnableWhatsapp() {
+        val installed = WhatsAppSender.installedPackage(this) != null
+        val msg = buildString {
+            append("This also sends the reply on WhatsApp — it briefly opens WhatsApp and taps Send using an accessibility service.\n\n")
+            append("⚠ If this phone has Google Pay / PhonePe / any UPI app, turning on an accessibility service makes them show \u201CPayments blocked\u201D — unless this app was installed from the Google Play Store. Only enable WhatsApp on a phone with no UPI apps, or a Play-installed build.\n\n")
+            if (!installed) append("WhatsApp doesn't seem to be installed on this phone — install it first.\n\n")
+            append("On the next screen, find \u201CMedia Companion\u201D (or \u201CMissed Call Auto Reply\u201D) under Installed/Downloaded services and switch it ON.")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Turn on WhatsApp auto-reply?")
+            .setMessage(msg)
+            .setPositiveButton("Enable & open settings") { _, _ ->
+                cfg.setWhatsappEnabled(true)
+                openAccessibilitySettings()
+                refreshStatus()
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                findViewById<MaterialSwitch>(R.id.swWhatsapp).isChecked = false
+            }
+            .show()
+    }
+
+    private fun openAccessibilitySettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+    }
+
     /** Asks Android to exempt this app from battery optimisation. */
     private fun openBatterySettings() {
         if (cfg.batteryUnrestricted()) {
@@ -443,6 +486,13 @@ class MainActivity : AppCompatActivity() {
         if (!powerReady) sb.append("\n⚠  Enable Unrestricted battery usage and Auto-start in phone settings.")
         if (cfg.batterySaverOn()) sb.append("\n⚠  Battery/Power-saving mode is ON — in Ultra/Super power-saving the phone pauses this app; replies catch up once it's turned off or the app is opened")
         if (cfg.backgroundRestricted()) sb.append("\n⚠  Background use is RESTRICTED for this app — set it to Unrestricted")
+        if (cfg.whatsappEnabled()) {
+            val waOn = WhatsAppAutoSendService.isEnabled(this)
+            sb.append("\n${mark(waOn)}  WhatsApp auto-send service")
+            if (!waOn) sb.append("\n⚠  Turn on the WhatsApp accessibility service (button above) to send on WhatsApp")
+            val waPending = WhatsAppOutbox.pending(this)
+            if (waPending > 0) sb.append("\n⏳  $waPending WhatsApp reply(s) waiting to send")
+        }
         val queued = Outbox.pending(this)
         if (queued > 0) sb.append("\n⚠  $queued report(s) waiting to upload (no internet?)")
         if (cfg.lastSyncError().isNotEmpty()) sb.append("\n⚠  ${cfg.lastSyncError()}")

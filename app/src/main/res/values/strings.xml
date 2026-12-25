@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wa_accessibility_desc">Used only to tap “Send” in WhatsApp so Media Companion can send the business’s automatic reply on WhatsApp. It is limited to WhatsApp, reads nothing else, and only acts right after you choose to send a reply. You can turn it off any time.</string>
+</resources>

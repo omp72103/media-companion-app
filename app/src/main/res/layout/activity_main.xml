@@ -398,6 +398,53 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <!-- WhatsApp (optional) -->
+            <TextView style="@style/SectionLabel" android:text="WHATSAPP AUTO-REPLY (OPTIONAL)" />
+
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="1dp"
+                app:cardBackgroundColor="@color/card_bg">
+
+                <LinearLayout
+                    android:orientation="vertical"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:padding="16dp">
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/swWhatsapp"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="Also reply on WhatsApp"
+                        android:textSize="16sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/text_primary" />
+
+                    <TextView style="@style/HelpText"
+                        android:text="Sends the same reply on WhatsApp by briefly opening WhatsApp and tapping Send. Needs WhatsApp installed and the accessibility service turned on. SMS stays the main, instant channel."
+                        android:layout_marginBottom="6dp" />
+
+                    <TextView style="@style/HelpText"
+                        android:textColor="#C62828"
+                        android:text="⚠ If this phone has Google Pay / PhonePe / any UPI app, turning on an accessibility service makes them show “Payments blocked” — UNLESS this app was installed from the Google Play Store. Only use WhatsApp on a phone with no UPI apps, or a Play-installed build."
+                        android:layout_marginBottom="6dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnWhatsappSetup"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Turn on WhatsApp service"
+                        app:cornerRadius="14dp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
             <!-- SIM -->
             <TextView style="@style/SectionLabel" android:text="SIM FOR SENDING" />
 

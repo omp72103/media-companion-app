@@ -61,6 +61,12 @@ class Config(val ctx: Context) {
     fun localFollowupEnabled(): Boolean = prefs.getBoolean("l_fu", false)
     fun localFollowupHours(): Int = prefs.getInt("l_fu_h", 12).coerceIn(1, 168)
 
+    // ── Optional WhatsApp channel. Off by default. When on (and the accessibility
+    // service is enabled), the same reply is also sent on WhatsApp. Kept off a
+    // sideloaded build matters: accessibility + sideload blocks UPI apps.
+    fun whatsappEnabled(): Boolean = prefs.getBoolean("waEnabled", false)
+    fun setWhatsappEnabled(v: Boolean) { prefs.edit().putBoolean("waEnabled", v).apply() }
+
     fun saveFollowup(enabled: Boolean, hours: Int) {
         prefs.edit()
             .putBoolean("l_fu", enabled)
