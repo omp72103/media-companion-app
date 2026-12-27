@@ -140,6 +140,23 @@ jobs:
           cat dist/update.json
           echo "VNAME=$VNAME" >> "$GITHUB_ENV"
 
+      # Google Play requires an Android App Bundle (.aab), not an APK. Built with the same
+      # signing config/keystore as the APK (this is the upload key; enroll it in Play App Signing
+      # when creating the app on Play). Staged into dist/ for the release steps below.
+      - name: Build signed release AAB (for Google Play)
+        env:
+          RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/media-companion-release.jks
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          ./gradlew bundleRelease --no-daemon --stacktrace 2>&1 | tee -a gradle-build.log
+          AAB="app/build/outputs/bundle/release/app-release.aab"
+          test -s "$AAB"
+          mkdir -p dist
+          cp "$AAB" dist/app-release.aab
+          ls -la dist/
+
       - name: Publish GitHub Release (main branch only)
         if: github.ref == 'refs/heads/main'
         env:
@@ -156,6 +173,28 @@ jobs:
               --notes "Automatic build of commit ${GITHUB_SHA::7}. Phones with the app installed update themselves from this release." \
               --target "$GITHUB_SHA" \
               --latest
+          fi
+
+      # Non-main branches: publish a PRERELEASE (never "latest") carrying the signed AAB (+ APK),
+      # so the Play upload file is downloadable from github.com while phones that self-update from
+      # releases/latest are untouched.
+      - name: Publish test prerelease with AAB (non-main branches)
+        if: github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BR="${GITHUB_REF_NAME}"
+          TAG="test-${BR}"
+          FILES="dist/app-release.aab dist/app-release.apk dist/update.json"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $FILES --clobber
+          else
+            gh release create "$TAG" $FILES \
+              --title "TEST build — ${BR} (v${VNAME})" \
+              --notes "Signed AAB + APK for commit ${GITHUB_SHA::7} from branch ${BR}. NOT marked latest; phones do not auto-install this. The .aab is the Google Play upload file." \
+              --target "$GITHUB_SHA" \
+              --prerelease
           fi
 
       - name: Upload signed release APK
